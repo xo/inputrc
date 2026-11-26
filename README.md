@@ -23,6 +23,11 @@ inputrc][readline] parser.
 Please see the [package level examples][examples] in the Go package
 documentation.
 
+## Questions
+
+Please ask questions and share ideas in [GitHub Discussions][discussions]. This
+repository does not take issues or pull requests.
+
 ## About
 
 `inputrc` was built primarily to support these projects:
@@ -31,5 +36,6 @@ documentation.
 
 [go-project]: https://golang.org/project
 [readline]: https://tiswww.case.edu/php/chet/readline/rltop.html
+[discussions]: https://github.com/xo/inputrc/discussions
 [examples]: https://pkg.go.dev/github.com/xo/inputrc#pkg-examples
 [usql]: https://github.com/xo/usql
