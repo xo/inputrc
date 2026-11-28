@@ -5,7 +5,7 @@ the Go conventions, the lint policy and how to run the tests. It is written for
 an AI coding agent and everything in it applies to a person. `CLAUDE.md` holds
 one line that imports it, for Claude Code.
 
-Do not decide an open question on your own. Ask Ken.
+Do not decide an open question on your own. Ask a maintainer.
 
 ## Before you send a change
 

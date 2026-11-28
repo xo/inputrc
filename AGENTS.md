@@ -11,7 +11,7 @@ not edit a line. That belongs to the consumer.
 
 These hold in every `xo` repository, for every coding agent (D110).
 
-1. Stage changes for review. Commit and push only when Ken says so.
+1. Stage changes for review. Commit and push only when a maintainer says so.
 2. Load the `simple-english` skill before you write any text that a person
    reads: a document, a code comment, an error message or a commit message.
    Follow it for that text.
@@ -36,13 +36,13 @@ every other agent read the same rules. Edit this file, not that one.
 
 A document that is not in that table does not exist. If you cannot find where
 something is written down, it is not written down, and it is an open question.
-Do not decide an open question on your own. Ask Ken.
+Do not decide an open question on your own. Ask a maintainer.
 
 ## Hard rules
 
 1. The module depends on the standard library and on nothing else. Its
    `go.mod` has no `require` block and must keep it that way. Do not add any
-   third party package without asking Ken first.
+   third party package without asking a maintainer first.
 2. Do not import `rline` or any other consumer. The dependency runs the other
    way.
 3. Configuration is a value that the caller owns. Do not put a configured
@@ -150,7 +150,7 @@ returns no rows, return the empty set."
 
 Load the `simple-english` skill before you write any text that a person
 reads. Follow it for that text. Its rules include the ones above and add more,
-such as no contractions and one word for one meaning. Ken asked for this.
+such as no contractions and one word for one meaning. The maintainers asked for this.
 
 Work that is known and not done goes in `docs/BACKLOG.md`. When an item is
 done, delete it, and record anything decided in `docs/decisions/`.
