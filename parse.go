@@ -706,84 +706,94 @@ func unescapeRunes(r []rune, i, end int) string {
 	if end-i <= 1 {
 		return string(r[i:end])
 	}
-	var s []rune
+	// the result is bytes, because readline reads a key sequence as bytes and
+	// \377 or \xff is one byte, not the UTF-8 encoding of U+00FF
+	var s []byte
+	put := func(c ...rune) {
+		for _, r := range c {
+			s = utf8.AppendRune(s, r)
+		}
+	}
 	var c0, c1, c2, c3, c4, c5 rune
 	for ; i < end; i++ {
 		if c0 = r[i]; c0 == '\\' {
 			c1, c2, c3, c4, c5 = grab(r, i+1, end), grab(r, i+2, end), grab(r, i+3, end), grab(r, i+4, end), grab(r, i+5, end)
 			switch {
 			case c1 == 'a': // \a alert (bell)
-				s = append(s, Alert)
+				put(Alert)
 				i++
 			case c1 == 'b': // \b backspace
-				s = append(s, Backspace)
+				put(Backspace)
 				i++
 			case c1 == 'd': // \d delete
-				s = append(s, Delete)
+				put(Delete)
 				i++
 			case c1 == 'e': // \e escape
-				s = append(s, Esc)
+				put(Esc)
 				i++
 			case c1 == 'f': // \f form feed
-				s = append(s, Formfeed)
+				put(Formfeed)
 				i++
 			case c1 == 'n': // \n new line
-				s = append(s, Newline)
+				put(Newline)
 				i++
 			case c1 == 'r': // \r carriage return
-				s = append(s, Return)
+				put(Return)
 				i++
 			case c1 == 't': // \t tab
-				s = append(s, Tab)
+				put(Tab)
 				i++
 			case c1 == 'v': // \v vertical
-				s = append(s, Vertical)
+				put(Vertical)
 				i++
 			case c1 == '\\', c1 == '"', c1 == '\'': // \\ \" \' literal
-				s = append(s, c1)
+				put(c1)
 				i++
 			case c1 == 'x' && hexDigit(c2) && hexDigit(c3): // \xHH hex
-				s = append(s, hexVal(c2)<<4|hexVal(c3))
-				i += 2
+				s = append(s, byte((hexVal(c2)<<4|hexVal(c3))&0xff))
+				i += 3
 			case c1 == 'x' && hexDigit(c2): // \xH hex
-				s = append(s, hexVal(c2))
-				i++
+				s = append(s, byte(hexVal(c2)&0xff))
+				i += 2
 			case octDigit(c1) && octDigit(c2) && octDigit(c3): // \nnn octal
-				s = append(s, (c1-'0')<<6|(c2-'0')<<3|(c3-'0'))
+				s = append(s, byte(((c1-'0')<<6|(c2-'0')<<3|(c3-'0'))&0xff))
 				i += 3
 			case octDigit(c1) && octDigit(c2): // \nn octal
-				s = append(s, (c1-'0')<<3|(c2-'0'))
+				s = append(s, byte(((c1-'0')<<3|(c2-'0'))&0xff))
 				i += 2
 			case octDigit(c1): // \n octal
-				s = append(s, c1-'0')
+				s = append(s, byte((c1-'0')&0xff))
 				i++
 			case ((c1 == 'C' && c4 == 'M') || (c1 == 'M' && c4 == 'C')) && c2 == '-' && c3 == '\\' && c5 == '-':
 				// \C-\M- or \M-\C- control meta prefix
 				if c6 := grab(r, i+6, end); c6 != 0 {
-					s = append(s, Esc, Encontrol(c6))
+					put(Esc, Encontrol(c6))
 					i += 6
 				} else {
 					i += 5
 				}
 			case c1 == 'C' && c2 == '-' && c3 == '?': // \C-? control + ?
-				s = append(s, Delete)
+				put(Delete)
 				i += 3
+			case c1 == 'C' && c2 == '-' && c3 == '\\' && c4 == '\\': // \C-\\ control backslash
+				put(Encontrol('\\'))
+				i += 4
 			case c1 == 'C' && c2 == '-': // \C- control prefix
-				s = append(s, Encontrol(c3))
+				put(Encontrol(c3))
 				i += 3
 			case c1 == 'M' && c2 == '-' && c3 == 0: // \M- isolated meta
-				s = append(s, Esc)
+				put(Esc)
 				i += 2
 			case c1 == 'M' && c2 == '-': // \M- meta prefix, as Esc then the key
-				s = append(s, Esc, c3)
+				put(Esc, c3)
 				i += 3
 			default:
-				s = append(s, c1)
+				put(c1)
 				i++
 			}
 			continue
 		}
-		s = append(s, c0)
+		put(c0)
 	}
 	return string(s)
 }

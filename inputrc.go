@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // DefaultVersion is the readline version that an $if version test compares
@@ -109,7 +110,15 @@ func EscapeMacro(s string) string {
 // escape escapes s using m.
 func escape(s string, m map[rune]string) string {
 	var v []string
-	for _, c := range s {
+	for i := 0; i < len(s); {
+		c, n := utf8.DecodeRuneInString(s[i:])
+		if c == utf8.RuneError && n == 1 {
+			// a byte that is not UTF-8, which \xHH reads back as that byte
+			v = append(v, fmt.Sprintf(`\x%02x`, s[i]))
+			i++
+			continue
+		}
+		i += n
 		switch c {
 		case Alert:
 			v = append(v, `\a`)
@@ -137,10 +146,18 @@ func escape(s string, m map[rune]string) string {
 				s += `\C-`
 				c = Decontrol(c)
 			}
-			if unicode.IsPrint(c) {
+			switch {
+			case unicode.IsPrint(c):
 				s += string(c)
-			} else {
-				s += fmt.Sprintf(`\x%2x`, c)
+			case c < utf8.RuneSelf:
+				s += fmt.Sprintf(`\x%02x`, c)
+			default:
+				// \xHH is one byte, so write each byte of the UTF-8 encoding
+				var sb strings.Builder
+				for _, b := range []byte(string(c)) {
+					fmt.Fprintf(&sb, `\x%02x`, b)
+				}
+				s += sb.String()
 			}
 			v = append(v, s)
 		}

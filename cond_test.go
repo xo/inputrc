@@ -73,6 +73,44 @@ func TestMetaIsEscPrefix(t *testing.T) {
 	}
 }
 
+func TestUnescapeBytes(t *testing.T) {
+	tests := map[string]string{
+		`\C-\\`:  "\x1c",
+		`\C-\`:   "\x1c",
+		`\C-\\a`: "\x1ca",
+		`\xff`:   "\xff",
+		`\xe2`:   "\xe2",
+		`\x4`:    "\x04",
+		`\x4z`:   "\x04z",
+		`\377`:   "\xff",
+		`\341`:   "\xe1",
+		`\341b`:  "\xe1b",
+		`\101`:   "A",
+		"\u00e1": "\u00e1",
+	}
+	for s, exp := range tests {
+		if got := Unescape(s); got != exp {
+			t.Errorf("Unescape(%q): expected %q, got %q", s, exp, got)
+		}
+	}
+	// a key above 0x7f is the byte itself in a bind, as in readline
+	cfg := NewConfig()
+	if err := ParseBytes([]byte("\"\\341\": foo\n\"\\C-\\\\\": bar\n"), cfg, WithHaltOnErr(true)); err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	for _, seq := range []string{"\xe1", "\x1c"} {
+		if _, ok := cfg.Binds["emacs"][seq]; !ok {
+			t.Errorf("expected a bind for %q, got: %v", seq, cfg.Binds["emacs"])
+		}
+	}
+	// Escape and Unescape are inverses, for bytes that are not UTF-8 too
+	for _, s := range []string{"\xe1", "\xff\x1c", "a\x00b", "\u00e1", "\x1b[A", "\x80"} {
+		if got := Unescape(Escape(s)); got != s {
+			t.Errorf("Unescape(Escape(%q)): got %q (escaped %q)", s, got, Escape(s))
+		}
+	}
+}
+
 type locConfig struct {
 	*Config
 
