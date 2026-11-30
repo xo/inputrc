@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
+
+// maxIncludeDepth is the deepest nesting of $include that the parser follows.
+// Readline has no limit, and a file that includes itself crashes it.
+const maxIncludeDepth = 16
 
 // Parser is a inputrc parser.
 type Parser struct {
@@ -27,6 +30,7 @@ type Parser struct {
 	line      int
 	conds     []bool
 	errs      []error
+	depth     int
 }
 
 // New creates a new inputrc parser.
@@ -161,41 +165,33 @@ func (p *Parser) readNext(r []rune, i, end int) (string, string, token, error) {
 		}
 		seq = unescapeRunes(r, start+1, i-1)
 	} else {
-		// readline reads the name up to a space or a colon. If a space comes
-		// first, it silently skips the line, and if the line ends first, the
-		// line has no terminator.
+		// readline reads the name up to a space or a colon
 		j := i
-		for ; j < end && r[j] != ':' && r[j] != '#' && !unicode.IsSpace(r[j]); j++ {
-		}
-		name := string(r[i:j])
-		switch {
-		case j == end:
-			return "", "", tokenNone, p.fault(string(r), ErrMissingColon, name+": no key sequence terminator")
-		case r[j] != ':':
-			return "", "", tokenNone, nil
+		for ; j < end && r[j] != ':' && !unicode.IsSpace(r[j]); j++ {
 		}
 		var err error
-		if seq, i, err = decodeKey(r, i, end); err != nil {
+		if seq, err = decodeKey(r, i, j); err != nil {
 			var msg string
 			if errors.Is(err, ErrUnknownModifier) {
-				msg = name + ": unknown key modifier"
+				msg = string(r[i:j]) + ": unknown key modifier"
 			}
 			return "", "", tokenNone, p.fault(string(r), err, msg)
 		}
+		i = j
 	}
-	// NOTE: this is technically different than the actual readline
-	// implementation, as it doesn't allow whitespace, but silently fails (ie
-	// does not bind a key) if a space follows the key declaration. made a
-	// decision to instead return an error if the : is missing in all cases.
-	// seek :
-	for ; i < end && r[i] != ':'; i++ {
+	// as readline does, a colon or a space ends the key. If the line ends
+	// first, the line has no terminator
+	for ; i < end && r[i] != ':' && !unicode.IsSpace(r[i]); i++ {
 	}
-	if i == end || r[i] != ':' {
-		text := string(r)
-		return "", "", tokenNone, p.fault(text, ErrMissingColon, strings.TrimSpace(text)+": no key sequence terminator")
+	if i == end {
+		text := strings.TrimSpace(string(r))
+		return "", "", tokenNone, p.fault(string(r), ErrMissingColon, text+": no key sequence terminator")
+	}
+	if r[i] == ':' {
+		i++
 	}
 	// seek non space
-	if i = findNonSpace(r, i+1, end); i == end || r[i] == '#' {
+	if i = findNonSpace(r, i, end); i == end || r[i] == '#' {
 		return seq, "", tokenNone, nil
 	}
 	// seek
@@ -203,7 +199,8 @@ func (p *Parser) readNext(r []rune, i, end int) (string, string, token, error) {
 		start := i
 		var ok bool
 		if i, ok = findStringEnd(r, i, end); !ok {
-			return "", "", tokenNone, p.fault(string(r[start:]), ErrMacroMissingClosingQuote, "")
+			text := string(r[start:])
+			return "", "", tokenNone, p.fault(text, ErrMacroMissingClosingQuote, "`"+text+"': missing closing quote for macro")
 		}
 		return seq, unescapeRunes(r, start+1, i-1), tokenBindMacro, nil
 	}
@@ -303,6 +300,21 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 	return nil
 }
 
+// atoi reads the leading number of s, as atoi in C does. It returns 0 when s
+// does not start with a number.
+func atoi(s string) int {
+	s = strings.TrimLeft(s, " \t\n\v\f\r")
+	end := 0
+	if end < len(s) && (s[end] == '+' || s[end] == '-') {
+		end++
+	}
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	i, _ := strconv.Atoi(s[:end])
+	return i
+}
+
 // knownVariable returns true when readline has a variable with name.
 func knownVariable(name string) bool {
 	if _, ok := DefaultVars()[name]; ok {
@@ -323,9 +335,7 @@ func (p *Parser) setVar(h Handler, name, value string) error {
 		case string:
 			z = value
 		case int:
-			// as atoi in readline, a value that is not a number is 0
-			i, _ := strconv.Atoi(value)
-			z = i
+			z = atoi(value)
 		default:
 			panic(fmt.Sprintf("unsupported type %T", v))
 		}
@@ -513,15 +523,17 @@ func (p *Parser) do(h Handler, a, b string) error {
 			return nil
 		}
 		buf, err := h.ReadFile(b)
-		switch {
-		case err != nil && errors.Is(err, os.ErrNotExist):
-			return nil
-		case err != nil:
-			return p.fault("$include "+b, err, "")
+		if err != nil {
+			// readline says nothing when it cannot read the file
+			return nil //nolint:nilerr
+		}
+		if p.depth >= maxIncludeDepth {
+			return p.fault("$include "+b, ErrIncludeTooDeep, "")
 		}
 		// the included file has a parser of its own, and its errors are
 		// recorded here with its own name and line
 		child := New(WithName(b), WithApp(p.app), WithTerm(p.term), WithMode(p.mode), WithVersion(p.version), WithHaltOnErr(p.haltOnErr))
+		child.depth = p.depth + 1
 		if err = child.Parse(bytes.NewReader(buf), h); err != nil {
 			var es errs
 			if errors.As(err, &es) {
@@ -706,7 +718,7 @@ func grab(r []rune, i, end int) rune {
 }
 
 // decodeKey decodes named key sequence.
-func decodeKey(r []rune, i, end int) (string, int, error) {
+func decodeKey(r []rune, i, end int) (string, error) {
 	// seek end of sequence
 	start := i
 	for ; i < end && r[i] != ':' && r[i] != '#' && !unicode.IsSpace(r[i]) && !unicode.IsControl(r[i]); i++ {
@@ -714,20 +726,20 @@ func decodeKey(r []rune, i, end int) (string, int, error) {
 	s := strings.ToLower(string(r[start:i]))
 	meta, control := false, false
 	for i := strings.Index(s, "-"); i != -1; i = strings.Index(s, "-") {
-		switch s[:i] {
+		switch strings.TrimPrefix(s[:i], `\`) {
 		case "control", "ctrl", "c":
 			control = true
 		case "meta", "m":
 			meta = true
 		default:
-			return "", i, ErrUnknownModifier
+			return "", ErrUnknownModifier
 		}
 		s = s[i+1:]
 	}
 	var c rune
 	switch s {
 	case "":
-		return "", i, nil
+		return "", nil
 	case "delete", "del", "rubout":
 		c = Delete
 	case "escape", "esc":
@@ -749,13 +761,13 @@ func decodeKey(r []rune, i, end int) (string, int, error) {
 	}
 	switch {
 	case control && meta:
-		return string([]rune{Esc, Encontrol(c)}), i, nil
+		return string([]rune{Esc, Encontrol(c)}), nil
 	case control:
 		c = Encontrol(c)
 	case meta:
-		return string([]rune{Esc, c}), i, nil
+		return string([]rune{Esc, c}), nil
 	}
-	return string(c), i, nil
+	return string(c), nil
 }
 
 // unescapeRunes decodes escaped string sequence.

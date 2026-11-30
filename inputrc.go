@@ -251,6 +251,8 @@ const (
 	ErrUnknownVariable Error = "unknown variable"
 	// ErrUnknownDirective is the unknown directive error.
 	ErrUnknownDirective Error = "unknown directive"
+	// ErrIncludeTooDeep is the $include nesting too deep error.
+	ErrIncludeTooDeep Error = "$include nesting too deep"
 	// ErrUnknownModifier is the unknown modifier error.
 	ErrUnknownModifier Error = "unknown modifier"
 )

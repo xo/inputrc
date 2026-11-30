@@ -237,6 +237,9 @@ func TestFaults(t *testing.T) {
 		{"$if\n$endif\n", ""},
 		{"$include\n", ""},
 		{"$include /missing\n", ""},
+		{"$include denied\n", ""},
+		{"\"a\": \"abc\n", "`\"abc': missing closing quote for macro"},
+		{"\"a\": 'abc\n", "`'abc': missing closing quote for macro"},
 	}
 	for _, test := range tests {
 		cfg := NewDefaultConfig()
@@ -255,6 +258,70 @@ func TestFaults(t *testing.T) {
 		if pe.Message() != test.exp || pe.Name != "f" || pe.Line != 1 {
 			t.Errorf("%q: expected f line 1 %q, got %s line %d %q", test.src, test.exp, pe.Name, pe.Line, pe.Message())
 		}
+	}
+}
+
+func TestSeparators(t *testing.T) {
+	// readline ends a key at a colon or at a space, so a space works too
+	tests := []struct {
+		src string
+		seq string
+		act string
+	}{
+		{"\"\\C-xa\" end-of-line\n", "\x18a", "end-of-line"},
+		{"\"\\C-xa\": end-of-line\n", "\x18a", "end-of-line"},
+		{"foo end-of-line\n", "f", "end-of-line"},
+		{"\\C-xd end-of-line\n", "\x18", "end-of-line"},
+		{"Control-x end-of-line\n", "\x18", "end-of-line"},
+		{"\\C-xd: end-of-line\n", "\x18", "end-of-line"},
+	}
+	for _, test := range tests {
+		cfg := NewDefaultConfig()
+		if err := ParseBytes([]byte(test.src), cfg); err != nil {
+			t.Fatalf("%q: expected no error, got: %v", test.src, err)
+		}
+		if b, ok := cfg.Binds["emacs"][test.seq]; !ok || b.Action != test.act {
+			t.Errorf("%q: expected %q to be %q, got %v", test.src, test.seq, test.act, cfg.Binds["emacs"][test.seq])
+		}
+	}
+}
+
+func TestAtoi(t *testing.T) {
+	tests := []struct {
+		s   string
+		exp int
+	}{
+		{"12", 12}, {"12abc", 12}, {"abc", 0}, {"", 0}, {"\t7", 7}, {"-3x", -3}, {"+4", 4}, {"-", 0},
+	}
+	for _, test := range tests {
+		if got := atoi(test.s); got != test.exp {
+			t.Errorf("atoi(%q): expected %d, got %d", test.s, test.exp, got)
+		}
+	}
+	cfg := NewDefaultConfig()
+	if err := ParseBytes([]byte("set completion-query-items 12abc\n"), cfg); err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if got := cfg.Vars["completion-query-items"]; got != 12 {
+		t.Errorf("expected 12, got %v", got)
+	}
+}
+
+func TestIncludeLoop(t *testing.T) {
+	read := func(name string) ([]byte, error) {
+		return []byte("$include self\nset blink-matching-paren on\n"), nil
+	}
+	cfg := NewDefaultConfig(WithConfigReadFileFunc(read))
+	err := ParseBytes([]byte("$include self\n"), cfg, WithName("top"))
+	if !errors.Is(err, ErrIncludeTooDeep) {
+		t.Fatalf("expected the include to be too deep, got: %v", err)
+	}
+	var pe *ParseError
+	if !errors.As(err, &pe) || pe.Name != "self" || pe.Line != 1 {
+		t.Errorf("expected a fault at self line 1, got: %v", err)
+	}
+	if !cfg.GetBool("blink-matching-paren") {
+		t.Error("expected the lines after the include to be read")
 	}
 }
 
@@ -284,7 +351,6 @@ func TestIncludeFaults(t *testing.T) {
 		"inc:3:foo: unknown parser directive",
 		"inner:1:keymap: could not set value to `nothing'",
 		"outer:2:bar: unknown parser directive",
-		"top:3:permission denied",
 		"top:4:baz: unknown parser directive",
 	}
 	msgs := make([]string, 0, len(es))
@@ -299,8 +365,8 @@ func TestIncludeFaults(t *testing.T) {
 		t.Errorf("expected %q, got %q", exp, msgs)
 	}
 	// errors.Is looks through the list, and the good lines still reached the handler
-	if !errors.Is(err, os.ErrPermission) {
-		t.Errorf("expected errors.Is to find os.ErrPermission in %v", err)
+	if !errors.Is(err, ErrUnknownDirective) || !errors.Is(err, ErrInvalidKeymap) {
+		t.Errorf("expected errors.Is to find the faults in %v", err)
 	}
 	if got := cfg.GetString("bell-style"); got != "none" {
 		t.Errorf("expected bell-style none, got %q", got)

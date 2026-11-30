@@ -141,7 +141,7 @@ func TestDecodeKey(t *testing.T) {
 	}
 	for i, test := range tests {
 		r := []rune(test.s)
-		v, _, err := decodeKey(r, 0, len(r))
+		v, err := decodeKey(r, 0, len(r))
 		if err != nil {
 			t.Fatalf("expected no error, got: %v", err)
 		}
