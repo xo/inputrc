@@ -28,9 +28,13 @@ func Parse(r io.Reader, h Handler, opts ...Option) error {
 
 // ParseBytes parses inputrc data from buf.
 //
-// A line with a fault does not stop the parse, unless the WithHaltOnErr option
-// is set. To receive each fault, with its file name, line number and readline's
-// wording, pass the WithErrFunc option. The same holds for ParseFile and
+// As readline does, the parser reports a line with a fault and goes on with the
+// next line, so every good line reaches the handler. If any line had a fault,
+// ParseBytes returns the faults as one error, and each fault in it is a
+// *ParseError. To read them one by one, assert that the error has an
+// Unwrap() []error method, as with the error that errors.Join returns. To look
+// for one fault, use errors.Is or errors.As. If the WithHaltOnErr option is
+// set, the parse stops at the first fault. The same holds for ParseFile and
 // UserDefault.
 func ParseBytes(buf []byte, h Handler, opts ...Option) error {
 	return New(opts...).Parse(bytes.NewReader(buf), h)
@@ -198,6 +202,28 @@ func Demeta(c rune) rune {
 // IsMeta returns true when c is a Meta-c code.
 func IsMeta(c rune) bool {
 	return c > Delete && c <= 0xff
+}
+
+// errs is a list of errors that a parse found. It satisfies the error
+// interface, and errors.Is and errors.As look through the list.
+type errs []error
+
+// Error satisfies the error interface. It returns the text of each error on a
+// line of its own.
+func (es errs) Error() string {
+	var sb strings.Builder
+	for i, err := range es {
+		if i != 0 {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString(err.Error())
+	}
+	return sb.String()
+}
+
+// Unwrap returns the errors in the list.
+func (es errs) Unwrap() []error {
+	return es
 }
 
 // Error is a error.

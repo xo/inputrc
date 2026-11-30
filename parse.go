@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -26,7 +27,6 @@ type Parser struct {
 	line      int
 	conds     []bool
 	errs      []error
-	errFunc   func(error)
 }
 
 // New creates a new inputrc parser.
@@ -47,7 +47,7 @@ func New(opts ...Option) *Parser {
 func (p *Parser) Parse(r io.Reader, h Handler) error {
 	var err error
 	// reset parser state
-	p.keymap, p.line, p.conds, p.errs = "emacs", 1, append(p.conds[:0], true), p.errs[:0]
+	p.keymap, p.line, p.conds, p.errs = "emacs", 1, append(p.conds[:0], true), nil
 	// scan file by lines
 	var line []rune
 	var i, end int
@@ -65,45 +65,37 @@ func (p *Parser) Parse(r io.Reader, h Handler) error {
 		}
 		// next
 		if err = p.next(h, line, i, end); err != nil {
-			// an error from an $include is already recorded
+			// the errors of an $include are already recorded
 			var inc *includeError
-			if errors.As(err, &inc) {
-				err = inc.err
-			} else {
-				p.report(err)
+			if !errors.As(err, &inc) {
+				p.errs = append(p.errs, err)
 			}
 			if p.haltOnErr {
-				return err
+				return p.result()
 			}
 		}
 	}
 	if err = s.Err(); err != nil {
-		p.report(err)
-		return err
+		p.errs = append(p.errs, err)
 	}
-	return nil
+	return p.result()
 }
 
-// includeError carries an error that an $include already recorded.
-type includeError struct {
-	err error
-}
-
-func (err *includeError) Error() string {
-	return err.err.Error()
-}
-
-// Errs returns the parse errors encountered.
-func (p *Parser) Errs() []error {
-	return p.errs
-}
-
-// report records err, and passes it to the error func when there is one.
-func (p *Parser) report(err error) {
-	p.errs = append(p.errs, err)
-	if p.errFunc != nil {
-		p.errFunc(err)
+// result returns the errors of the parse as one error, or nil when there
+// are none. It must return a nil error, and not a nil list.
+func (p *Parser) result() error {
+	if len(p.errs) == 0 {
+		return nil
 	}
+	return errs(slices.Clone(p.errs))
+}
+
+// includeError tells the parser that an $include stopped on an error, which
+// the parser already recorded.
+type includeError struct{}
+
+func (*includeError) Error() string {
+	return "included file stopped on an error"
 }
 
 // fault returns a parse error at the current line. msg is the wording that
@@ -529,11 +521,17 @@ func (p *Parser) do(h Handler, a, b string) error {
 		}
 		// the included file has a parser of its own, and its errors are
 		// recorded here with its own name and line
-		child := New(WithName(b), WithApp(p.app), WithTerm(p.term), WithMode(p.mode), WithVersion(p.version), WithHaltOnErr(p.haltOnErr), WithErrFunc(p.errFunc))
-		err = child.Parse(bytes.NewReader(buf), h)
-		p.errs = append(p.errs, child.errs...)
-		if err != nil {
-			return &includeError{err: err}
+		child := New(WithName(b), WithApp(p.app), WithTerm(p.term), WithMode(p.mode), WithVersion(p.version), WithHaltOnErr(p.haltOnErr))
+		if err = child.Parse(bytes.NewReader(buf), h); err != nil {
+			var es errs
+			if errors.As(err, &es) {
+				p.errs = append(p.errs, es...)
+			} else {
+				p.errs = append(p.errs, err)
+			}
+			if p.haltOnErr {
+				return &includeError{}
+			}
 		}
 		return nil
 	}
@@ -559,14 +557,6 @@ type Option func(*Parser)
 func WithHaltOnErr(haltOnErr bool) Option {
 	return func(p *Parser) {
 		p.haltOnErr = haltOnErr
-	}
-}
-
-// WithErrFunc is a parser option to set a func that receives each parse error
-// as the parser finds it, including the errors in an included file.
-func WithErrFunc(f func(error)) Option {
-	return func(p *Parser) {
-		p.errFunc = f
 	}
 }
 

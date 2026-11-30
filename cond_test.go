@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 )
 
@@ -44,11 +43,11 @@ func TestIfTests(t *testing.T) {
 	}
 	for _, test := range tests {
 		cfg := NewDefaultConfig()
-		src := "$if " + test.test + "\nset matched on\n$endif\n"
+		src := "$if " + test.test + "\nset blink-matching-paren on\n$endif\n"
 		if err := ParseBytes([]byte(src), cfg, test.opts...); err != nil {
 			t.Fatalf("%q: expected no error, got: %v", test.test, err)
 		}
-		if got := cfg.GetBool("matched"); got != test.exp {
+		if got := cfg.GetBool("blink-matching-paren"); got != test.exp {
 			t.Errorf("%q: expected %t, got %t", test.test, test.exp, got)
 		}
 	}
@@ -130,11 +129,11 @@ func (c *locConfig) Set(name string, value any) error {
 
 func TestLocator(t *testing.T) {
 	cfg := &locConfig{Config: NewDefaultConfig()}
-	src := "# comment\nset no-such-variable on\n\nset convert-meta on\n"
+	src := "# comment\nset mark-directories off\n\nset convert-meta on\n"
 	if err := ParseBytes([]byte(src), cfg, WithName("x.inputrc")); err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 	}
-	exp := []string{"no-such-variable@x.inputrc:2", "convert-meta@x.inputrc:4"}
+	exp := []string{"mark-directories@x.inputrc:2", "convert-meta@x.inputrc:4"}
 	if !slices.Equal(cfg.seen, exp) {
 		t.Errorf("expected %v, got %v", exp, cfg.seen)
 	}
@@ -241,20 +240,17 @@ func TestFaults(t *testing.T) {
 	}
 	for _, test := range tests {
 		cfg := NewDefaultConfig()
-		var got []error
-		err := ParseBytes([]byte(test.src), cfg, WithName("f"), WithErrFunc(func(err error) { got = append(got, err) }))
-		if err != nil {
-			t.Fatalf("%q: expected no error, got: %v", test.src, err)
-		}
+		err := ParseBytes([]byte(test.src), cfg, WithName("f"))
 		if test.exp == "" {
-			if len(got) != 0 {
-				t.Errorf("%q: expected no error, got: %v", test.src, got)
+			if err != nil {
+				t.Errorf("%q: expected no error, got: %v", test.src, err)
 			}
 			continue
 		}
+		var es errs
 		var pe *ParseError
-		if len(got) != 1 || !errors.As(got[0], &pe) {
-			t.Fatalf("%q: expected one parse error, got: %v", test.src, got)
+		if !errors.As(err, &es) || len(es) != 1 || !errors.As(err, &pe) {
+			t.Fatalf("%q: expected one parse error, got: %v", test.src, err)
 		}
 		if pe.Message() != test.exp || pe.Name != "f" || pe.Line != 1 {
 			t.Errorf("%q: expected f line 1 %q, got %s line %d %q", test.src, test.exp, pe.Name, pe.Line, pe.Message())
@@ -278,16 +274,11 @@ func TestIncludeFaults(t *testing.T) {
 		return nil, os.ErrNotExist
 	}
 	cfg := NewDefaultConfig(WithConfigReadFileFunc(read))
-	var got []*ParseError
 	src := "$include inc\n$include outer\n$include denied\n$baz\n"
-	err := ParseBytes([]byte(src), cfg, WithName("top"), WithErrFunc(func(err error) {
-		var pe *ParseError
-		if errors.As(err, &pe) {
-			got = append(got, pe)
-		}
-	}))
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
+	err := ParseBytes([]byte(src), cfg, WithName("top"))
+	var es errs
+	if !errors.As(err, &es) {
+		t.Fatalf("expected a list of errors, got: %v", err)
 	}
 	exp := []string{
 		"inc:3:foo: unknown parser directive",
@@ -296,20 +287,32 @@ func TestIncludeFaults(t *testing.T) {
 		"top:3:permission denied",
 		"top:4:baz: unknown parser directive",
 	}
-	msgs := make([]string, 0, len(got))
-	for _, pe := range got {
+	msgs := make([]string, 0, len(es))
+	for _, err := range es {
+		var pe *ParseError
+		if !errors.As(err, &pe) {
+			t.Fatalf("expected a *ParseError, got %T: %v", err, err)
+		}
 		msgs = append(msgs, pe.Name+":"+strconv.Itoa(pe.Line)+":"+pe.Message())
 	}
 	if !slices.Equal(msgs, exp) {
 		t.Errorf("expected %q, got %q", exp, msgs)
 	}
-	// the parser keeps the same errors, each once
-	p := New(WithName("top"))
-	if err := p.Parse(strings.NewReader(src), cfg); err != nil {
-		t.Fatalf("expected no error, got: %v", err)
+	// errors.Is looks through the list, and the good lines still reached the handler
+	if !errors.Is(err, os.ErrPermission) {
+		t.Errorf("expected errors.Is to find os.ErrPermission in %v", err)
 	}
-	if len(p.Errs()) != len(exp) {
-		t.Errorf("expected %d errors, got %d: %v", len(exp), len(p.Errs()), p.Errs())
+	if got := cfg.GetString("bell-style"); got != "none" {
+		t.Errorf("expected bell-style none, got %q", got)
+	}
+	// halting stops at the first fault, even in an included file
+	err = ParseBytes([]byte(src), NewDefaultConfig(WithConfigReadFileFunc(read)), WithName("top"), WithHaltOnErr(true))
+	if !errors.As(err, &es) || len(es) != 1 {
+		t.Errorf("expected one error when halting, got: %v", err)
+	}
+	// no faults is a nil error, not an empty list
+	if err := ParseBytes([]byte("set bell-style none\n"), NewDefaultConfig()); err != nil {
+		t.Errorf("expected nil, got: %#v", err)
 	}
 }
 
@@ -344,8 +347,8 @@ func TestModeAfterSet(t *testing.T) {
 		exp  bool
 	}{
 		{"mode", vi, true},
-		{"mode operator", "set editing-mode vi\n$if mode == vi\nset matched on\n$endif\n", true},
-		{"back to emacs", "set editing-mode vi\nset editing-mode emacs\n$if mode=vi\nset matched on\n$endif\n", false},
+		{"mode operator", "set editing-mode vi\n$if mode == vi\nset blink-matching-paren on\n$endif\n", true},
+		{"back to emacs", "set editing-mode vi\nset editing-mode emacs\n$if mode=vi\nset blink-matching-paren on\n$endif\n", false},
 		{"include", "set editing-mode vi\n$include inc\n", true},
 	}
 	read := func(name string) ([]byte, error) {
@@ -360,7 +363,7 @@ func TestModeAfterSet(t *testing.T) {
 			t.Fatalf("%s: expected no error, got: %v", test.name, err)
 		}
 		bound := cfg.Binds["vi-command"]["d"].Action == "probe"
-		if matched := cfg.GetBool("matched"); !test.exp && matched {
+		if matched := cfg.GetBool("blink-matching-paren"); !test.exp && matched {
 			t.Errorf("%s: expected the $if to be false", test.name)
 		} else if test.exp && !bound && !matched {
 			t.Errorf("%s: expected the $if to be true", test.name)

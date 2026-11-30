@@ -4,9 +4,9 @@ mode: vi
 ####----####
 set editing-mode vi
 set vi-ins-mode-string "\1\e[4 q\2"
-set my-other-string 'a b'
+set emacs-mode-string 'a b'
 ####----####
 vars:
   editing-mode: vi
-  my-other-string: a b
+  emacs-mode-string: a b
   vi-ins-mode-string: \1\e[4 q\2
