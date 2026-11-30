@@ -74,7 +74,7 @@ func (cfg *Config) Do(name, value string) error {
 	if f, ok := cfg.Funcs[""]; ok {
 		return f(name, value)
 	}
-	return nil
+	return ErrUnknownDirective
 }
 
 // Get satisfies the Handler interface.

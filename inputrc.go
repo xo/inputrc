@@ -27,6 +27,11 @@ func Parse(r io.Reader, h Handler, opts ...Option) error {
 }
 
 // ParseBytes parses inputrc data from buf.
+//
+// A line with a fault does not stop the parse, unless the WithHaltOnErr option
+// is set. To receive each fault, with its file name, line number and readline's
+// wording, pass the WithErrFunc option. The same holds for ParseFile and
+// UserDefault.
 func ParseBytes(buf []byte, h Handler, opts ...Option) error {
 	return New(opts...).Parse(bytes.NewReader(buf), h)
 }
@@ -214,6 +219,12 @@ const (
 	ErrElseWithoutMatchingIf Error = "$else without matching $if"
 	// ErrEndifWithoutMatchingIf is the $endif without matching $if error.
 	ErrEndifWithoutMatchingIf Error = "$endif without matching $if"
+	// ErrInvalidValue is the invalid value error.
+	ErrInvalidValue Error = "invalid value"
+	// ErrUnknownVariable is the unknown variable error.
+	ErrUnknownVariable Error = "unknown variable"
+	// ErrUnknownDirective is the unknown directive error.
+	ErrUnknownDirective Error = "unknown directive"
 	// ErrUnknownModifier is the unknown modifier error.
 	ErrUnknownModifier Error = "unknown modifier"
 )

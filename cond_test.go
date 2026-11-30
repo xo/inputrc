@@ -1,12 +1,14 @@
 package inputrc
 
 import (
+	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -205,6 +207,109 @@ func TestBellStyle(t *testing.T) {
 		if got := cfg.GetString("bell-style"); got != test.exp {
 			t.Errorf("%q: expected %q, got %q", test.src, test.exp, got)
 		}
+	}
+}
+
+// TestFaults checks the faults that readline 8.3 reports, with its wording.
+func TestFaults(t *testing.T) {
+	tests := []struct {
+		src string
+		exp string // the readline message, or empty when readline says nothing
+	}{
+		{"set keymap nothing\n", "keymap: could not set value to `nothing'"},
+		{"set editing-mode foo\n", "editing-mode: could not set value to `foo'"},
+		{"set editing-mode\n", "editing-mode: could not set value to `'"},
+		{"set comment-begin\n", "comment-begin: could not set value to `'"},
+		{"set nosuch on\n", "nosuch: unknown variable name"},
+		{"$foo\n", "foo: unknown parser directive"},
+		{"$endif\n", "$endif without matching $if"},
+		{"$else\n", "$else found without matching $if"},
+		{"foo\n", "foo: no key sequence terminator"},
+		{"\"a\"\n", "\"a\": no key sequence terminator"},
+		{"\"abc\n", "\"abc: no closing `\"' in key binding"},
+		{"Bogus-x: end-of-line\n", "Bogus-x: unknown key modifier"},
+		// readline says nothing about these
+		{"\\C-xd end-of-line\n", ""},
+		{"foo bar\n", ""},
+		{"\"\\C-xd\": nosuch\n", ""},
+		{"set bell-style\n", ""},
+		{"set completion-query-items abc\n", ""},
+		{"set isearch-terminators x\n", ""},
+		{"$if\n$endif\n", ""},
+		{"$include\n", ""},
+		{"$include /missing\n", ""},
+	}
+	for _, test := range tests {
+		cfg := NewDefaultConfig()
+		var got []error
+		err := ParseBytes([]byte(test.src), cfg, WithName("f"), WithErrFunc(func(err error) { got = append(got, err) }))
+		if err != nil {
+			t.Fatalf("%q: expected no error, got: %v", test.src, err)
+		}
+		if test.exp == "" {
+			if len(got) != 0 {
+				t.Errorf("%q: expected no error, got: %v", test.src, got)
+			}
+			continue
+		}
+		var pe *ParseError
+		if len(got) != 1 || !errors.As(got[0], &pe) {
+			t.Fatalf("%q: expected one parse error, got: %v", test.src, got)
+		}
+		if pe.Message() != test.exp || pe.Name != "f" || pe.Line != 1 {
+			t.Errorf("%q: expected f line 1 %q, got %s line %d %q", test.src, test.exp, pe.Name, pe.Line, pe.Message())
+		}
+	}
+}
+
+func TestIncludeFaults(t *testing.T) {
+	files := map[string]string{
+		"inc":   "set bell-style none\n\n$foo\n",
+		"inner": "set keymap nothing\n",
+		"outer": "$include inner\n$bar\n",
+	}
+	read := func(name string) ([]byte, error) {
+		if s, ok := files[name]; ok {
+			return []byte(s), nil
+		}
+		if name == "denied" {
+			return nil, os.ErrPermission
+		}
+		return nil, os.ErrNotExist
+	}
+	cfg := NewDefaultConfig(WithConfigReadFileFunc(read))
+	var got []*ParseError
+	src := "$include inc\n$include outer\n$include denied\n$baz\n"
+	err := ParseBytes([]byte(src), cfg, WithName("top"), WithErrFunc(func(err error) {
+		var pe *ParseError
+		if errors.As(err, &pe) {
+			got = append(got, pe)
+		}
+	}))
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	exp := []string{
+		"inc:3:foo: unknown parser directive",
+		"inner:1:keymap: could not set value to `nothing'",
+		"outer:2:bar: unknown parser directive",
+		"top:3:permission denied",
+		"top:4:baz: unknown parser directive",
+	}
+	msgs := make([]string, 0, len(got))
+	for _, pe := range got {
+		msgs = append(msgs, pe.Name+":"+strconv.Itoa(pe.Line)+":"+pe.Message())
+	}
+	if !slices.Equal(msgs, exp) {
+		t.Errorf("expected %q, got %q", exp, msgs)
+	}
+	// the parser keeps the same errors, each once
+	p := New(WithName("top"))
+	if err := p.Parse(strings.NewReader(src), cfg); err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if len(p.Errs()) != len(exp) {
+		t.Errorf("expected %d errors, got %d: %v", len(exp), len(p.Errs()), p.Errs())
 	}
 }
 

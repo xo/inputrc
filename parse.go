@@ -26,6 +26,7 @@ type Parser struct {
 	line      int
 	conds     []bool
 	errs      []error
+	errFunc   func(error)
 }
 
 // New creates a new inputrc parser.
@@ -64,22 +65,57 @@ func (p *Parser) Parse(r io.Reader, h Handler) error {
 		}
 		// next
 		if err = p.next(h, line, i, end); err != nil {
-			p.errs = append(p.errs, err)
+			// an error from an $include is already recorded
+			var inc *includeError
+			if errors.As(err, &inc) {
+				err = inc.err
+			} else {
+				p.report(err)
+			}
 			if p.haltOnErr {
 				return err
 			}
 		}
 	}
 	if err = s.Err(); err != nil {
-		p.errs = append(p.errs, err)
+		p.report(err)
 		return err
 	}
 	return nil
 }
 
+// includeError carries an error that an $include already recorded.
+type includeError struct {
+	err error
+}
+
+func (err *includeError) Error() string {
+	return err.err.Error()
+}
+
 // Errs returns the parse errors encountered.
 func (p *Parser) Errs() []error {
 	return p.errs
+}
+
+// report records err, and passes it to the error func when there is one.
+func (p *Parser) report(err error) {
+	p.errs = append(p.errs, err)
+	if p.errFunc != nil {
+		p.errFunc(err)
+	}
+}
+
+// fault returns a parse error at the current line. msg is the wording that
+// readline uses for the fault, and can be empty.
+func (p *Parser) fault(text string, err error, msg string) *ParseError {
+	return &ParseError{
+		Name: p.name,
+		Line: p.line,
+		Text: text,
+		Err:  err,
+		Msg:  msg,
+	}
 }
 
 // locate tells h where the current directive is, when h wants to know.
@@ -128,23 +164,31 @@ func (p *Parser) readNext(r []rune, i, end int) (string, string, token, error) {
 		start := i
 		var ok bool
 		if i, ok = findStringEnd(r, i, end); !ok {
-			return "", "", tokenNone, &ParseError{
-				Name: p.name,
-				Line: p.line,
-				Text: string(r[start:]),
-				Err:  ErrBindMissingClosingQuote,
-			}
+			text := string(r[start:])
+			return "", "", tokenNone, p.fault(text, ErrBindMissingClosingQuote, text+": no closing `\"' in key binding")
 		}
 		seq = unescapeRunes(r, start+1, i-1)
 	} else {
+		// readline reads the name up to a space or a colon. If a space comes
+		// first, it silently skips the line, and if the line ends first, the
+		// line has no terminator.
+		j := i
+		for ; j < end && r[j] != ':' && r[j] != '#' && !unicode.IsSpace(r[j]); j++ {
+		}
+		name := string(r[i:j])
+		switch {
+		case j == end:
+			return "", "", tokenNone, p.fault(string(r), ErrMissingColon, name+": no key sequence terminator")
+		case r[j] != ':':
+			return "", "", tokenNone, nil
+		}
 		var err error
 		if seq, i, err = decodeKey(r, i, end); err != nil {
-			return "", "", tokenNone, &ParseError{
-				Name: p.name,
-				Line: p.line,
-				Text: string(r),
-				Err:  err,
+			var msg string
+			if errors.Is(err, ErrUnknownModifier) {
+				msg = name + ": unknown key modifier"
 			}
+			return "", "", tokenNone, p.fault(string(r), err, msg)
 		}
 	}
 	// NOTE: this is technically different than the actual readline
@@ -155,12 +199,8 @@ func (p *Parser) readNext(r []rune, i, end int) (string, string, token, error) {
 	for ; i < end && r[i] != ':'; i++ {
 	}
 	if i == end || r[i] != ':' {
-		return "", "", tokenNone, &ParseError{
-			Name: p.name,
-			Line: p.line,
-			Text: string(r),
-			Err:  ErrMissingColon,
-		}
+		text := string(r)
+		return "", "", tokenNone, p.fault(text, ErrMissingColon, strings.TrimSpace(text)+": no key sequence terminator")
 	}
 	// seek non space
 	if i = findNonSpace(r, i+1, end); i == end || r[i] == '#' {
@@ -171,12 +211,7 @@ func (p *Parser) readNext(r []rune, i, end int) (string, string, token, error) {
 		start := i
 		var ok bool
 		if i, ok = findStringEnd(r, i, end); !ok {
-			return "", "", tokenNone, &ParseError{
-				Name: p.name,
-				Line: p.line,
-				Text: string(r[start:]),
-				Err:  ErrMacroMissingClosingQuote,
-			}
+			return "", "", tokenNone, p.fault(string(r[start:]), ErrMacroMissingClosingQuote, "")
 		}
 		return seq, unescapeRunes(r, start+1, i-1), tokenBindMacro, nil
 	}
@@ -230,20 +265,13 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 	}
 	switch name {
 	case "keymap":
-		if p.strict {
-			switch value {
-			// see: man readline
-			// see: https://unix.stackexchange.com/questions/303479/what-are-readlines-modes-keymaps-and-their-default-bindings
-			case "emacs", "emacs-standard", "emacs-meta", "emacs-ctlx",
-				"vi", "vi-move", "vi-command", "vi-insert":
-			default:
-				return &ParseError{
-					Name: p.name,
-					Line: p.line,
-					Text: value,
-					Err:  ErrInvalidKeymap,
-				}
-			}
+		// see: man readline
+		// see: https://unix.stackexchange.com/questions/303479/what-are-readlines-modes-keymaps-and-their-default-bindings
+		switch value {
+		case "emacs", "emacs-standard", "emacs-meta", "emacs-ctlx",
+			"vi", "vi-move", "vi-command", "vi-insert":
+		default:
+			return p.fault(value, ErrInvalidKeymap, "keymap: could not set value to `"+value+"'")
 		}
 		p.keymap = value
 		return nil
@@ -253,12 +281,7 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 		switch value {
 		case "emacs", "vi":
 		default:
-			return &ParseError{
-				Name: p.name,
-				Line: p.line,
-				Text: value,
-				Err:  ErrInvalidEditingMode,
-			}
+			return p.fault(value, ErrInvalidEditingMode, "editing-mode: could not set value to `"+value+"'")
 		}
 		p.locate(h)
 		// as in readline, the editing mode also picks the keymap that the
@@ -270,8 +293,35 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 			p.keymap = "vi-insert"
 		}
 		return h.Set(name, value)
+	case "comment-begin":
+		if value == "" {
+			return p.fault(name, ErrInvalidValue, "comment-begin: could not set value to `'")
+		}
 	}
 	p.locate(h)
+	known := h.Get(name) != nil || knownVariable(name)
+	if err := p.setVar(h, name, value); err != nil {
+		return err
+	}
+	if !known {
+		// as in readline, but the value is still passed to h, so that a
+		// consumer with variables of its own can read it
+		return p.fault(name, ErrUnknownVariable, name+": unknown variable name")
+	}
+	return nil
+}
+
+// knownVariable returns true when readline has a variable with name.
+func knownVariable(name string) bool {
+	if _, ok := DefaultVars()[name]; ok {
+		return true
+	}
+	// readline has no default for these
+	return name == "isearch-terminators" || name == "keymap"
+}
+
+// setVar passes the value of a set to h, as the type that h holds for name.
+func (p *Parser) setVar(h Handler, name, value string) error {
 	if v := h.Get(name); v != nil {
 		// defined in vars, so pass to set only as that type
 		var z any
@@ -281,10 +331,8 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 		case string:
 			z = value
 		case int:
-			i, err := strconv.Atoi(value)
-			if err != nil {
-				return err
-			}
+			// as atoi in readline, a value that is not a number is 0
+			i, _ := strconv.Atoi(value)
 			z = i
 		default:
 			panic(fmt.Sprintf("unsupported type %T", v))
@@ -458,23 +506,13 @@ func (p *Parser) do(h Handler, a, b string) error {
 		return nil
 	case "$else":
 		if len(p.conds) == 1 {
-			return &ParseError{
-				Name: p.name,
-				Line: p.line,
-				Text: "$else",
-				Err:  ErrElseWithoutMatchingIf,
-			}
+			return p.fault("$else", ErrElseWithoutMatchingIf, "$else found without matching $if")
 		}
 		p.conds[len(p.conds)-1] = !p.conds[len(p.conds)-1]
 		return nil
 	case "$endif":
 		if len(p.conds) == 1 {
-			return &ParseError{
-				Name: p.name,
-				Line: p.line,
-				Text: "$endif",
-				Err:  ErrEndifWithoutMatchingIf,
-			}
+			return p.fault("$endif", ErrEndifWithoutMatchingIf, "$endif without matching $if")
 		}
 		p.conds = p.conds[:len(p.conds)-1]
 		return nil
@@ -487,9 +525,17 @@ func (p *Parser) do(h Handler, a, b string) error {
 		case err != nil && errors.Is(err, os.ErrNotExist):
 			return nil
 		case err != nil:
-			return err
+			return p.fault("$include "+b, err, "")
 		}
-		return Parse(bytes.NewReader(buf), h, WithName(b), WithApp(p.app), WithTerm(p.term), WithMode(p.mode), WithVersion(p.version))
+		// the included file has a parser of its own, and its errors are
+		// recorded here with its own name and line
+		child := New(WithName(b), WithApp(p.app), WithTerm(p.term), WithMode(p.mode), WithVersion(p.version), WithHaltOnErr(p.haltOnErr), WithErrFunc(p.errFunc))
+		err = child.Parse(bytes.NewReader(buf), h)
+		p.errs = append(p.errs, child.errs...)
+		if err != nil {
+			return &includeError{err: err}
+		}
+		return nil
 	}
 	if !p.conds[len(p.conds)-1] {
 		return nil
@@ -497,12 +543,11 @@ func (p *Parser) do(h Handler, a, b string) error {
 	// delegate unknown construct
 	p.locate(h)
 	if err := h.Do(a, b); err != nil {
-		return &ParseError{
-			Name: p.name,
-			Line: p.line,
-			Text: a + " " + b,
-			Err:  err,
+		var msg string
+		if errors.Is(err, ErrUnknownDirective) {
+			msg = strings.TrimPrefix(a, "$") + ": unknown parser directive"
 		}
+		return p.fault(a+" "+b, err, msg)
 	}
 	return nil
 }
@@ -517,7 +562,16 @@ func WithHaltOnErr(haltOnErr bool) Option {
 	}
 }
 
-// WithStrict is a parser option to set strict keymap parsing.
+// WithErrFunc is a parser option to set a func that receives each parse error
+// as the parser finds it, including the errors in an included file.
+func WithErrFunc(f func(error)) Option {
+	return func(p *Parser) {
+		p.errFunc = f
+	}
+}
+
+// WithStrict is a parser option that is kept for compatibility. The parser
+// always rejects a keymap that readline does not have.
 func WithStrict(strict bool) Option {
 	return func(p *Parser) {
 		p.strict = strict
@@ -566,6 +620,19 @@ type ParseError struct {
 	Line int
 	Text string
 	Err  error
+
+	// Msg is the wording that readline uses for the fault, such as "foo:
+	// unknown parser directive". It is empty when readline has no wording
+	// for the fault.
+	Msg string
+}
+
+// Message returns Msg, or the text of Err when Msg is empty.
+func (err *ParseError) Message() string {
+	if err.Msg != "" {
+		return err.Msg
+	}
+	return err.Err.Error()
 }
 
 // Error satisfies the error interface.
