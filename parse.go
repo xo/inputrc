@@ -300,8 +300,11 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 	return nil
 }
 
-// atoi reads the leading number of s, as atoi in C does. It returns 0 when s
-// does not start with a number.
+// atoi reads the leading number of s, as atoi in C does on a 64 bit system. It
+// returns 0 when s does not start with a number. A number that does not fit in
+// 64 bits becomes the largest or the smallest one, and the result is the low 32
+// bits of that value, so that 2147483648 is -2147483648 and 99999999999999999999
+// is -1.
 func atoi(s string) int {
 	s = strings.TrimLeft(s, " \t\n\v\f\r")
 	end := 0
@@ -311,8 +314,27 @@ func atoi(s string) int {
 	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
 		end++
 	}
-	i, _ := strconv.Atoi(s[:end])
-	return i
+	// ParseInt returns the largest or the smallest value for a number that is
+	// out of range, as strtol does
+	i, _ := strconv.ParseInt(s[:end], 10, 64)
+	// keep the low 32 bits, as a C int
+	i &= 0xffffffff
+	if i >= 1<<31 {
+		i -= 1 << 32
+	}
+	return int(i)
+}
+
+// clampVar limits the number n that is set to the variable name, as readline
+// does.
+func clampVar(name string, n int) int {
+	switch {
+	case name == "history-size" && n < 0:
+		return -1
+	case n < 0 && (name == "keyseq-timeout" || name == "completion-query-items" || name == "completion-prefix-display-length"):
+		return 0
+	}
+	return n
 }
 
 // knownVariable returns true when readline has a variable with name.
@@ -331,11 +353,13 @@ func (p *Parser) setVar(h Handler, name, value string) error {
 		var z any
 		switch v.(type) {
 		case bool:
-			z = strings.ToLower(value) == "on" || value == "1"
+			// as in readline, a bool with no value is on
+			v := strings.ToLower(value)
+			z = v == "" || v == "on" || v == "1"
 		case string:
 			z = value
 		case int:
-			z = atoi(value)
+			z = clampVar(name, atoi(value))
 		default:
 			panic(fmt.Sprintf("unsupported type %T", v))
 		}

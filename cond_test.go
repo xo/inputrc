@@ -307,6 +307,45 @@ func TestAtoi(t *testing.T) {
 	}
 }
 
+func TestNumbersAndBools(t *testing.T) {
+	tests := []struct {
+		src  string
+		name string
+		exp  any
+	}{
+		{"set mark-directories\n", "mark-directories", true},
+		{"set blink-matching-paren\n", "blink-matching-paren", true},
+		{"set blink-matching-paren ON\n", "blink-matching-paren", true},
+		{"set blink-matching-paren 1\n", "blink-matching-paren", true},
+		{"set blink-matching-paren yes\n", "blink-matching-paren", false},
+		{"set mark-directories off\n", "mark-directories", false},
+		{"set history-size 99999999999999999999\n", "history-size", -1},
+		{"set history-size 2147483647\n", "history-size", 2147483647},
+		{"set history-size 2147483648\n", "history-size", -1},
+		{"set history-size -5\n", "history-size", -1},
+		{"set history-size 4294967297\n", "history-size", 1},
+		{"set history-size -2147483649\n", "history-size", 2147483647},
+		{"set keyseq-timeout 2147483648\n", "keyseq-timeout", 0},
+		{"set keyseq-timeout -5\n", "keyseq-timeout", 0},
+		{"set keyseq-timeout 4294967297\n", "keyseq-timeout", 1},
+		{"set completion-query-items -5\n", "completion-query-items", 0},
+		{"set completion-query-items 4294967297\n", "completion-query-items", 1},
+		{"set completion-prefix-display-length -5\n", "completion-prefix-display-length", 0},
+		{"set completion-display-width -5\n", "completion-display-width", -5},
+		{"set completion-display-width 2147483648\n", "completion-display-width", -2147483648},
+		{"set completion-display-width abc\n", "completion-display-width", 0},
+	}
+	for _, test := range tests {
+		cfg := NewDefaultConfig()
+		if err := ParseBytes([]byte(test.src), cfg); err != nil {
+			t.Fatalf("%q: expected no error, got: %v", test.src, err)
+		}
+		if got := cfg.Vars[test.name]; got != test.exp {
+			t.Errorf("%q: expected %#v, got %#v", test.src, test.exp, got)
+		}
+	}
+}
+
 func TestIncludeLoop(t *testing.T) {
 	read := func(name string) ([]byte, error) {
 		return []byte("$include self\nset blink-matching-paren on\n"), nil
