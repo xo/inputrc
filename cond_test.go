@@ -170,7 +170,24 @@ func TestSetValues(t *testing.T) {
 		{"set isearch-terminators \"\\C-a\"\n", "isearch-terminators", `\C-a`},
 		{"set isearch-terminators '\\C-a'\n", "isearch-terminators", `\C-a`},
 		{"set comment-begin \"# \"\n", "comment-begin", "# "},
-		{"set bell-style none # comment\n", "bell-style", "none"},
+		// readline reads the rest of the line as the value, so the comment
+		// makes the style unknown and it stays as it was
+		{"set bell-style none # comment\n", "bell-style", "audible"},
+		{"set bell-style visible x\n", "bell-style", "audible"},
+		{"set bell-style \"visible\"\n", "bell-style", "visible"},
+		{"set vi-ins-mode-string a b\n", "vi-ins-mode-string", "a b"},
+		{"set vi-ins-mode-string a b   \n", "vi-ins-mode-string", "a b"},
+		{"set vi-ins-mode-string   a  b\n", "vi-ins-mode-string", "a  b"},
+		{"set vi-ins-mode-string a b # c\n", "vi-ins-mode-string", "a b # c"},
+		{"set vi-ins-mode-string a#b\n", "vi-ins-mode-string", "a#b"},
+		{"set vi-ins-mode-string \"a b\" # c\n", "vi-ins-mode-string", "a b"},
+		{"set vi-ins-mode-string \"a b\n", "vi-ins-mode-string", "a b"},
+		{"set comment-begin a b\n", "comment-begin", "a b"},
+		{"set emacs-mode-string \\1a\\2 b\n", "emacs-mode-string", `\1a\2 b`},
+		{"set blink-matching-paren on x\n", "blink-matching-paren", true},
+		{"set blink-matching-paren on # c\n", "blink-matching-paren", true},
+		{"set history-size 12 x\n", "history-size", 12},
+		{"set editing-mode vi # c\n", "editing-mode", "vi"},
 	}
 	for _, test := range tests {
 		cfg := NewDefaultConfig()
@@ -334,6 +351,11 @@ func TestNumbersAndBools(t *testing.T) {
 		{"set completion-display-width -5\n", "completion-display-width", -5},
 		{"set completion-display-width 2147483648\n", "completion-display-width", -2147483648},
 		{"set completion-display-width abc\n", "completion-display-width", 0},
+		{"set completion-display-width 9\nset completion-display-width\n", "completion-display-width", -1},
+		{"set completion-query-items 9\nset completion-query-items\n", "completion-query-items", 100},
+		{"set history-size 9\nset history-size\n", "history-size", 500},
+		{"set keyseq-timeout 9\nset keyseq-timeout\n", "keyseq-timeout", 0},
+		{"set completion-prefix-display-length 9\nset completion-prefix-display-length\n", "completion-prefix-display-length", 0},
 	}
 	for _, test := range tests {
 		cfg := NewDefaultConfig()

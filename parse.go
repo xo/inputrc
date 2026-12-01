@@ -228,12 +228,20 @@ func (p *Parser) readSymbols(r []rune, i, end int, tok token, allowStrings bool)
 	if c := grab(r, start, end); allowStrings && (c == '"' || c == '\'') {
 		if pos, ok := findStringEnd(r, start, end); ok {
 			return a, string(r[start+1 : pos-1]), tok, nil
+		} else if c == '"' {
+			// as in readline, a quote with no end starts the value
+			return a, strings.TrimRightFunc(string(r[start+1:end]), unicode.IsSpace), tok, nil
 		}
 	} else if c == '"' || c == '\'' {
 		// a construct keeps its quoted text whole, such as an $include name
 		if pos, ok := findStringEnd(r, start, end); ok {
 			return a, string(r[start:pos]), tok, nil
 		}
+	}
+	if allowStrings {
+		// the value of a set is the rest of the line, and doSet reads the
+		// first word of it for a variable that is not a string
+		return a, strings.TrimRightFunc(string(r[start:end]), unicode.IsSpace), tok, nil
 	}
 	return a, string(r[start:findEnd(r, start, end)]), tok, nil
 }
@@ -251,6 +259,11 @@ func (p *Parser) doBind(h Handler, sequence, action string, macro bool) error {
 func (p *Parser) doSet(h Handler, name, value string) error {
 	if !p.conds[len(p.conds)-1] {
 		return nil
+	}
+	// as in readline, a string variable takes the rest of the line, and any
+	// other variable takes the first word
+	if name == "keymap" || name == "editing-mode" || !p.isString(h, name) {
+		value = firstWord(value)
 	}
 	switch name {
 	case "keymap":
@@ -300,6 +313,24 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 	return nil
 }
 
+// isString returns true when the variable name holds a string.
+func (p *Parser) isString(h Handler, name string) bool {
+	v := h.Get(name)
+	if v == nil {
+		v = DefaultVars()[name]
+	}
+	_, ok := v.(string)
+	return ok
+}
+
+// firstWord returns the text of s up to the first space.
+func firstWord(s string) string {
+	if i := strings.IndexFunc(s, unicode.IsSpace); i != -1 {
+		return s[:i]
+	}
+	return s
+}
+
 // atoi reads the leading number of s, as atoi in C does on a 64 bit system. It
 // returns 0 when s does not start with a number. A number that does not fit in
 // 64 bits becomes the largest or the smallest one, and the result is the low 32
@@ -323,6 +354,20 @@ func atoi(s string) int {
 		i -= 1 << 32
 	}
 	return int(i)
+}
+
+// emptyNumber returns the number that readline sets to the variable name when
+// the value is empty. It is not always 0, and it is not always the default.
+func emptyNumber(name string) int {
+	switch name {
+	case "completion-display-width":
+		return -1
+	case "completion-query-items":
+		return 100
+	case "history-size":
+		return 500
+	}
+	return 0
 }
 
 // clampVar limits the number n that is set to the variable name, as readline
@@ -359,7 +404,11 @@ func (p *Parser) setVar(h Handler, name, value string) error {
 		case string:
 			z = value
 		case int:
-			z = clampVar(name, atoi(value))
+			if value == "" {
+				z = emptyNumber(name)
+			} else {
+				z = clampVar(name, atoi(value))
+			}
 		default:
 			panic(fmt.Sprintf("unsupported type %T", v))
 		}
