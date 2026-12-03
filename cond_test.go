@@ -204,6 +204,36 @@ func TestSetValues(t *testing.T) {
 	}
 }
 
+// TestIsearchTerminators checks the value whether or not the handler holds the
+// variable, because readline goes by the name and the value is always text.
+func TestIsearchTerminators(t *testing.T) {
+	tests := []struct {
+		src string
+		exp string
+	}{
+		{"set isearch-terminators ab cd\n", "ab"},
+		{"set isearch-terminators 'ab cd' ef\n", "ab cd"},
+		{"set isearch-terminators \"ab cd\"\n", "ab"},
+		{"set isearch-terminators 1\n", "1"},
+	}
+	for _, test := range tests {
+		for _, held := range []bool{false, true} {
+			cfg := NewDefaultConfig()
+			if held {
+				cfg.Vars["isearch-terminators"] = ""
+			} else {
+				delete(cfg.Vars, "isearch-terminators")
+			}
+			if err := ParseBytes([]byte(test.src), cfg, WithHaltOnErr(true)); err != nil {
+				t.Fatalf("%q: expected no error, got: %v", test.src, err)
+			}
+			if got := cfg.Vars["isearch-terminators"]; got != test.exp {
+				t.Errorf("%q held=%t: expected %#v, got %#v", test.src, held, test.exp, got)
+			}
+		}
+	}
+}
+
 func TestBellStyle(t *testing.T) {
 	tests := []struct {
 		src string

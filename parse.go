@@ -270,7 +270,9 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 		if i := strings.IndexByte(value, '\''); i != -1 {
 			value = value[:i]
 		}
-	case name == "keymap" || name == "editing-mode" || !p.isString(h, name):
+	case name == "isearch-terminators" || name == "keymap" || name == "editing-mode" || !p.isString(h, name):
+		// readline goes by the name for isearch-terminators, whatever type
+		// the handler holds for it
 		value = firstWord(value)
 	}
 	switch name {
@@ -401,6 +403,10 @@ func knownVariable(name string) bool {
 
 // setVar passes the value of a set to h, as the type that h holds for name.
 func (p *Parser) setVar(h Handler, name, value string) error {
+	if name == "isearch-terminators" {
+		// always text, so that a value such as 1 is not read as a number
+		return h.Set(name, value)
+	}
 	if v := h.Get(name); v != nil {
 		// defined in vars, so pass to set only as that type
 		var z any
