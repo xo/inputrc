@@ -225,14 +225,15 @@ func (p *Parser) readSymbols(r []rune, i, end int, tok token, allowStrings bool)
 	i = findEnd(r, start, end)
 	a := string(r[start:i])
 	start = findNonSpace(r, i, end)
-	if c := grab(r, start, end); allowStrings && (c == '"' || c == '\'') {
+	if c := grab(r, start, end); allowStrings && c == '"' {
+		// as in readline, only a double quote ends a value. A single quote is
+		// part of the value, except for isearch-terminators, which doSet reads
 		if pos, ok := findStringEnd(r, start, end); ok {
 			return a, string(r[start+1 : pos-1]), tok, nil
-		} else if c == '"' {
-			// as in readline, a quote with no end starts the value
-			return a, strings.TrimRightFunc(string(r[start+1:end]), unicode.IsSpace), tok, nil
 		}
-	} else if c == '"' || c == '\'' {
+		// a quote with no end starts the value
+		return a, strings.TrimRightFunc(string(r[start+1:end]), unicode.IsSpace), tok, nil
+	} else if !allowStrings && (c == '"' || c == '\'') {
 		// a construct keeps its quoted text whole, such as an $include name
 		if pos, ok := findStringEnd(r, start, end); ok {
 			return a, string(r[start:pos]), tok, nil
@@ -262,7 +263,14 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 	}
 	// as in readline, a string variable takes the rest of the line, and any
 	// other variable takes the first word
-	if name == "keymap" || name == "editing-mode" || !p.isString(h, name) {
+	switch {
+	case name == "isearch-terminators" && strings.HasPrefix(value, "'"):
+		// readline reads a quoted value here, with either quote
+		value = value[1:]
+		if i := strings.IndexByte(value, '\''); i != -1 {
+			value = value[:i]
+		}
+	case name == "keymap" || name == "editing-mode" || !p.isString(h, name):
 		value = firstWord(value)
 	}
 	switch name {
@@ -441,7 +449,7 @@ func (p *Parser) doBell(h Handler, name, value string) error {
 			style = "visible"
 		default:
 			// readline leaves the style as it was
-			return nil
+			return p.fault(value, ErrInvalidValue, "bell-style: could not set value to `"+value+"'")
 		}
 	} else if v := strings.ToLower(value); v == "" || v == "on" || v == "1" {
 		style = "visible"

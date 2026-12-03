@@ -8,5 +8,5 @@ set emacs-mode-string 'a b'
 ####----####
 vars:
   editing-mode: vi
-  emacs-mode-string: a b
+  emacs-mode-string: 'a b'
   vi-ins-mode-string: \1\e[4 q\2

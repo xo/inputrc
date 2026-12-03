@@ -170,11 +170,15 @@ func TestSetValues(t *testing.T) {
 		{"set isearch-terminators \"\\C-a\"\n", "isearch-terminators", `\C-a`},
 		{"set isearch-terminators '\\C-a'\n", "isearch-terminators", `\C-a`},
 		{"set comment-begin \"# \"\n", "comment-begin", "# "},
-		// readline reads the rest of the line as the value, so the comment
-		// makes the style unknown and it stays as it was
-		{"set bell-style none # comment\n", "bell-style", "audible"},
-		{"set bell-style visible x\n", "bell-style", "audible"},
 		{"set bell-style \"visible\"\n", "bell-style", "visible"},
+		// a single quote is part of the value, except for isearch-terminators
+		{"set comment-begin 'x'\n", "comment-begin", "'x'"},
+		{"set vi-ins-mode-string 'a b' c\n", "vi-ins-mode-string", "'a b' c"},
+		{"set isearch-terminators ab cd\n", "isearch-terminators", "ab"},
+		{"set isearch-terminators 'ab cd' ef\n", "isearch-terminators", "ab cd"},
+		{"set isearch-terminators \"ab cd\"\n", "isearch-terminators", "ab"},
+		{"set isearch-terminators 'ab\n", "isearch-terminators", "ab"},
+		{"set history-size \"5\"\n", "history-size", 5},
 		{"set vi-ins-mode-string a b\n", "vi-ins-mode-string", "a b"},
 		{"set vi-ins-mode-string a b   \n", "vi-ins-mode-string", "a b"},
 		{"set vi-ins-mode-string   a  b\n", "vi-ins-mode-string", "a  b"},
@@ -212,7 +216,6 @@ func TestBellStyle(t *testing.T) {
 		{"set bell-style off\n", "none"},
 		{"set bell-style VISIBLE\n", "visible"},
 		{"set bell-style None\n", "none"},
-		{"set bell-style none\nset bell-style foo\n", "none"},
 		{"set bell-style\n", "audible"},
 	}
 	for _, test := range tests {
@@ -237,6 +240,10 @@ func TestFaults(t *testing.T) {
 		{"set editing-mode\n", "editing-mode: could not set value to `'"},
 		{"set comment-begin\n", "comment-begin: could not set value to `'"},
 		{"set nosuch on\n", "nosuch: unknown variable name"},
+		{"set bell-style foo\n", "bell-style: could not set value to `foo'"},
+		{"set bell-style none # c\n", "bell-style: could not set value to `none # c'"},
+		{"set bell-style 'none'\n", "bell-style: could not set value to `'none''"},
+		{"set editing-mode 'vi'\n", "editing-mode: could not set value to `'vi''"},
 		{"$foo\n", "foo: unknown parser directive"},
 		{"$endif\n", "$endif without matching $if"},
 		{"$else\n", "$else found without matching $if"},
