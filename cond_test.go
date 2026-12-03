@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -192,6 +193,13 @@ func TestSetValues(t *testing.T) {
 		{"set blink-matching-paren on # c\n", "blink-matching-paren", true},
 		{"set history-size 12 x\n", "history-size", 12},
 		{"set editing-mode vi # c\n", "editing-mode", "vi"},
+		// readline compares the text with its quotes, so a quoted bool is off
+		{"set blink-matching-paren \"on\"\n", "blink-matching-paren", false},
+		{"set mark-directories \"on\"\n", "mark-directories", false},
+		{"set mark-directories \"\"\n", "mark-directories", false},
+		{"set mark-directories \"on\n", "mark-directories", false},
+		{"set mark-directories 'on'\n", "mark-directories", false},
+		{"set mark-directories on \"x\"\n", "mark-directories", true},
 	}
 	for _, test := range tests {
 		cfg := NewDefaultConfig()
@@ -336,6 +344,25 @@ func TestSeparators(t *testing.T) {
 		}
 		if b, ok := cfg.Binds["emacs"][test.seq]; !ok || b.Action != test.act {
 			t.Errorf("%q: expected %q to be %q, got %v", test.src, test.seq, test.act, cfg.Binds["emacs"][test.seq])
+		}
+	}
+}
+
+// TestSpaceBeforeColon checks that a space before the colon binds nothing, as
+// in readline, which reads the function name as starting with the colon.
+func TestSpaceBeforeColon(t *testing.T) {
+	for _, src := range []string{
+		"\"\\C-xq\" : end-of-line\n",
+		"\"\\C-xq\"  :end-of-line\n",
+		"\"\\C-xq\" : \"abc\"\n",
+		"Control-q : end-of-line\n",
+	} {
+		cfg := NewDefaultConfig()
+		if err := ParseBytes([]byte(src), cfg); err != nil {
+			t.Fatalf("%q: expected no error, got: %v", src, err)
+		}
+		if !reflect.DeepEqual(cfg.Binds, NewDefaultConfig().Binds) {
+			t.Errorf("%q: expected nothing bound", src)
 		}
 	}
 }

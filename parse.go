@@ -130,8 +130,8 @@ func (p *Parser) next(h Handler, r []rune, i, end int) error {
 	switch tok {
 	case tokenBind, tokenBindMacro:
 		return p.doBind(h, a, b, tok == tokenBindMacro)
-	case tokenSet:
-		return p.doSet(h, a, b)
+	case tokenSet, tokenSetQuoted:
+		return p.doSet(h, a, b, tok == tokenSetQuoted)
 	case tokenConstruct:
 		return p.do(h, a, b)
 	}
@@ -187,12 +187,19 @@ func (p *Parser) readNext(r []rune, i, end int) (string, string, token, error) {
 		text := strings.TrimSpace(string(r))
 		return "", "", tokenNone, p.fault(string(r), ErrMissingColon, text+": no key sequence terminator")
 	}
-	if r[i] == ':' {
+	spaced := r[i] != ':'
+	if !spaced {
 		i++
 	}
 	// seek non space
 	if i = findNonSpace(r, i, end); i == end || r[i] == '#' {
 		return seq, "", tokenNone, nil
+	}
+	if spaced && r[i] == ':' {
+		// a space ended the key, so readline reads the function name as
+		// starting with the colon. No function has such a name, so nothing is
+		// bound
+		return "", "", tokenNone, nil
 	}
 	// seek
 	if r[i] == '"' || r[i] == '\'' {
@@ -229,10 +236,10 @@ func (p *Parser) readSymbols(r []rune, i, end int, tok token, allowStrings bool)
 		// as in readline, only a double quote ends a value. A single quote is
 		// part of the value, except for isearch-terminators, which doSet reads
 		if pos, ok := findStringEnd(r, start, end); ok {
-			return a, string(r[start+1 : pos-1]), tok, nil
+			return a, string(r[start+1 : pos-1]), tokenSetQuoted, nil
 		}
 		// a quote with no end starts the value
-		return a, strings.TrimRightFunc(string(r[start+1:end]), unicode.IsSpace), tok, nil
+		return a, strings.TrimRightFunc(string(r[start+1:end]), unicode.IsSpace), tokenSetQuoted, nil
 	} else if !allowStrings && (c == '"' || c == '\'') {
 		// a construct keeps its quoted text whole, such as an $include name
 		if pos, ok := findStringEnd(r, start, end); ok {
@@ -256,8 +263,9 @@ func (p *Parser) doBind(h Handler, sequence, action string, macro bool) error {
 	return h.Bind(p.keymap, sequence, action, macro)
 }
 
-// doSet handles a set.
-func (p *Parser) doSet(h Handler, name, value string) error {
+// doSet handles a set. The quoted flag is true when the value started with a
+// double quote.
+func (p *Parser) doSet(h Handler, name, value string, quoted bool) error {
 	if !p.conds[len(p.conds)-1] {
 		return nil
 	}
@@ -274,6 +282,12 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 		// readline goes by the name for isearch-terminators, whatever type
 		// the handler holds for it
 		value = firstWord(value)
+	}
+	if quoted && p.isBool(h, name) {
+		// readline compares the text with the quotes in it, so a quoted bool
+		// is off
+		p.locate(h)
+		return h.Set(name, false)
 	}
 	switch name {
 	case "keymap":
@@ -321,6 +335,16 @@ func (p *Parser) doSet(h Handler, name, value string) error {
 		return p.fault(name, ErrUnknownVariable, name+": unknown variable name")
 	}
 	return nil
+}
+
+// isBool returns true when the variable name holds a bool.
+func (p *Parser) isBool(h Handler, name string) bool {
+	v := h.Get(name)
+	if v == nil {
+		v = DefaultVars()[name]
+	}
+	_, ok := v.(bool)
+	return ok
 }
 
 // isString returns true when the variable name holds a string.
@@ -747,6 +771,7 @@ const (
 	tokenBind
 	tokenBindMacro
 	tokenSet
+	tokenSetQuoted
 	tokenConstruct
 )
 
@@ -759,7 +784,7 @@ func (tok token) String() string {
 		return "bind"
 	case tokenBindMacro:
 		return "bind-macro"
-	case tokenSet:
+	case tokenSet, tokenSetQuoted:
 		return "set"
 	case tokenConstruct:
 		return "construct"
